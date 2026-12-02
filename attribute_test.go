@@ -72,3 +72,28 @@ func TestAttributeKindTestDefaultAxis(t *testing.T) {
 		{"/root/e/child::attribute ! name()", "attribute"},
 	})
 }
+
+// TestCompareUntypedWithBoolean checks that an untyped operand of a general
+// comparison is cast to xs:boolean instead of taking its effective boolean
+// value: <i>false</i> = false() is true.
+func TestCompareUntypedWithBoolean(t *testing.T) {
+	doc := `<r><c><i>false</i></c><c><i>true</i></c><c><i> 0 </i></c><c><i>1</i></c><c b="true"/></r>`
+	evalStrings(t, doc, []struct{ expr, want string }{
+		{"count(/r/c[i = true()])", "2"},
+		{"count(/r/c[i = false()])", "2"},
+		{"count(/r/c[true() = i])", "2"},
+		{"count(/r/c[i != true()])", "2"},
+		{"count(/r/c[@b = true()])", "1"},
+		{"xs:untypedAtomic('true') = true()", "true"},
+		{"xs:untypedAtomic('0') = false()", "true"},
+		{"'false' = true()", "true"},
+		{"0 = false()", "true"},
+	})
+	p, err := NewParser(strings.NewReader(`<r><i>yes</i></r>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Evaluate("/r/i = true()"); err == nil {
+		t.Error("/r/i = true() with i = 'yes': want FORG0001, got no error")
+	}
+}

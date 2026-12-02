@@ -1013,6 +1013,11 @@ func compareFunc(op string, a, b any) (bool, error) {
 	var stringLeft, stringRight string
 	var boolLeft, boolRight bool
 	var dtLeft, dtRight datatype
+	// untypedLeft/untypedRight are set for operands that atomize to
+	// xs:untypedAtomic (nodes of an untyped document and xs:untypedAtomic
+	// values). In a general comparison they are cast to the type of the
+	// other operand.
+	var untypedLeft, untypedRight bool
 
 	var ok bool
 	if boolLeft, ok = a.(bool); ok {
@@ -1051,6 +1056,7 @@ func compareFunc(op string, a, b any) (bool, error) {
 	} else if v, ok := a.(XSUntypedAtomic); ok {
 		stringLeft = string(v)
 		dtLeft = xString
+		untypedLeft = true
 	} else if v, ok := a.(XSHexBinary); ok {
 		stringLeft = string(v)
 		dtLeft = xString
@@ -1069,6 +1075,7 @@ func compareFunc(op string, a, b any) (bool, error) {
 	} else if v, ok := b.(XSUntypedAtomic); ok {
 		stringRight = string(v)
 		dtRight = xString
+		untypedRight = true
 	} else if v, ok := b.(XSHexBinary); ok {
 		stringRight = string(v)
 		dtRight = xString
@@ -1079,32 +1086,40 @@ func compareFunc(op string, a, b any) (bool, error) {
 	if attLeft, ok := a.(*goxml.Attribute); ok {
 		dtLeft = xString
 		stringLeft = attLeft.Stringvalue()
+		untypedLeft = true
 	}
 	if eltLeft, ok := a.(*goxml.Element); ok {
 		dtLeft = xString
 		stringLeft = eltLeft.Stringvalue()
+		untypedLeft = true
 	}
 	if attRight, ok := b.(*goxml.Attribute); ok {
 		dtRight = xString
 		stringRight = attRight.Stringvalue()
+		untypedRight = true
 	}
 	if eltRight, ok := b.(*goxml.Element); ok {
 		dtRight = xString
 		stringRight = eltRight.Stringvalue()
+		untypedRight = true
 	}
 	if cdLeft, ok := a.(*goxml.CharData); ok {
 		dtLeft = xString
 		stringLeft = cdLeft.Contents
+		untypedLeft = true
 	} else if cdLeft, ok := a.(goxml.CharData); ok {
 		dtLeft = xString
 		stringLeft = cdLeft.Contents
+		untypedLeft = true
 	}
 	if cdRight, ok := b.(*goxml.CharData); ok {
 		dtRight = xString
 		stringRight = cdRight.Contents
+		untypedRight = true
 	} else if cdRight, ok := b.(goxml.CharData); ok {
 		dtRight = xString
 		stringRight = cdRight.Contents
+		untypedRight = true
 	}
 	if commentLeft, ok := a.(*goxml.Comment); ok {
 		dtLeft = xString
@@ -1123,10 +1138,12 @@ func compareFunc(op string, a, b any) (bool, error) {
 	if docLeft, ok := a.(*goxml.XMLDocument); ok {
 		dtLeft = xString
 		stringLeft = docLeft.Stringvalue()
+		untypedLeft = true
 	}
 	if docRight, ok := b.(*goxml.XMLDocument); ok {
 		dtRight = xString
 		stringRight = docRight.Stringvalue()
+		untypedRight = true
 	}
 	if nsLeft, ok := a.(goxml.NamespaceNode); ok {
 		dtLeft = xString
@@ -1276,19 +1293,48 @@ func compareFunc(op string, a, b any) (bool, error) {
 		}
 	}
 
-	// Boolean comparisons: XPath general comparison promotes the non-boolean
-	// operand to boolean via BooleanValue, then compares as booleans.
+	// Boolean comparisons. An untyped operand (a node or xs:untypedAtomic)
+	// is cast to xs:boolean, so <i>false</i> = false() is true (XPath 2.0
+	// general comparison). Other operands are promoted to boolean via their
+	// effective boolean value, as in XPath 1.0.
 	if dtLeft == xBoolean || dtRight == xBoolean {
 		if dtLeft != xBoolean {
-			boolLeft = toBoolForCompare(a, dtLeft, floatLeft, intLeft, stringLeft)
+			if untypedLeft {
+				var err error
+				if boolLeft, err = castUntypedToBool(stringLeft); err != nil {
+					return false, err
+				}
+			} else {
+				boolLeft = toBoolForCompare(a, dtLeft, floatLeft, intLeft, stringLeft)
+			}
 		}
 		if dtRight != xBoolean {
-			boolRight = toBoolForCompare(b, dtRight, floatRight, intRight, stringRight)
+			if untypedRight {
+				var err error
+				if boolRight, err = castUntypedToBool(stringRight); err != nil {
+					return false, err
+				}
+			} else {
+				boolRight = toBoolForCompare(b, dtRight, floatRight, intRight, stringRight)
+			}
 		}
 		return doCompareBool(op, boolLeft, boolRight)
 	}
 
 	return false, NewXPathError("FORG0001", fmt.Sprintf("cannot compare %T with %T", a, b))
+}
+
+// castUntypedToBool casts an xs:untypedAtomic value to xs:boolean using the
+// XML Schema lexical rules: "true" and "1" are true, "false" and "0" are
+// false, surrounding whitespace is ignored. Other values raise FORG0001.
+func castUntypedToBool(s string) (bool, error) {
+	switch strings.TrimSpace(s) {
+	case "true", "1":
+		return true, nil
+	case "false", "0":
+		return false, nil
+	}
+	return false, NewXPathError("FORG0001", fmt.Sprintf("cannot cast %q to xs:boolean", s))
 }
 
 // toBoolForCompare converts a non-boolean operand to bool for general comparison.
